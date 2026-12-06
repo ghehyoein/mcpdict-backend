@@ -29,6 +29,7 @@ export function queryCharsByType(
   queryStr: string,
   queryType: QueryType,
   dialectList?: string[],
+  after?: number,
 ): any[] {
   queryStr = escapeFTSQuery(queryStr) 
   let searchStr  = "";
@@ -47,10 +48,15 @@ export function queryCharsByType(
   }
 
 
-  let sqlStr = `SELECT * FROM langs WHERE langs MATCH '${searchStr} ${dialectStr}' LIMIT 50`; 
-  console.log(sqlStr)
-  const rows = dbClient.query(sqlStr).all();
-  return rows;
+  const match = searchStr + " " + dialectStr;
+  // Keep the original response size for clients that do not request pagination.
+  if (after === undefined) {
+    return dbClient.query("SELECT * FROM langs WHERE langs MATCH ? LIMIT 50").all(match);
+  }
+  if (!Number.isSafeInteger(after) || after < 0) throw new Error("无效的分页游标");
+  return dbClient.query(
+    "SELECT rowid AS cursor, * FROM langs WHERE langs MATCH ? AND rowid > ? ORDER BY rowid LIMIT 51"
+  ).all(match, after);
 }
 
 // 查询多个字符的信息
