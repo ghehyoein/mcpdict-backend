@@ -1,10 +1,31 @@
 import { extractHanzi, splitUnicodeStringIgnoreSequence } from "@vearvip/hanzi-utils";
+import traditionalToSimplified from "tongwen-dict/dist/t2s-char.json";
 import { dbClient } from "../database";
 import { DuYin, HanZi, YiTiZi, YuYan, ZhuShi, ZiZu } from "../utils/constant";
 import { escapeFTSQuery } from "../utils"; 
 
 export type QueryType = "hanzi" | "duyin" | "zhushi" | "cidian";
 
+
+// Index every traditional spelling, including characters sharing a simplified form.
+const annotationForms = new Map<string, Set<string>>();
+for (const [traditional, simplified] of Object.entries(traditionalToSimplified)) {
+  const forms = annotationForms.get(simplified) ?? new Set([simplified]);
+  forms.add(traditional);
+  annotationForms.set(simplified, forms);
+}
+
+function annotationMatch(query: string): string {
+  const tokens = splitUnicodeStringIgnoreSequence(query).filter(token => token.trim());
+  const mapping: Record<string, string> = traditionalToSimplified;
+  const groups = tokens.map((token, index) => {
+    const forms = annotationForms.get(mapping[token] ?? token) ?? [token];
+    const suffix = index === tokens.length - 1 ? "*" : "";
+    const terms = Array.from(forms, form => `"${form.replace(/"/g, '""')}"${suffix}`);
+    return `(${terms.join(" OR ")})`;
+  });
+  return `${ZhuShi} : (${groups.join(" AND ") || '""'})`;
+}
 
 // 查询多个字符的信息
 export function queryChars(
@@ -41,8 +62,7 @@ export function queryCharsByType(
     searchStr = `${DuYin} : (${queryStr}*)`;
     // console.log("sqlStr:", sqlStr);
   } else if (queryType == "zhushi") {
-    searchStr = `${ZhuShi} : (${splitUnicodeStringIgnoreSequence(queryStr).join(" ")}*)`;
-    // console.log("sqlStr:", sqlStr);
+    searchStr = annotationMatch(queryStr);
   } else if (queryType == "cidian") { 
     // --
   }

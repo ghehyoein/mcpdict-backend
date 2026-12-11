@@ -16,7 +16,8 @@
     "@elysiajs/swagger": "^1.1.6",
     "@sinclair/typebox": "0.34.41",
     "@vearvip/hanzi-utils": "1.0.11",
-    "elysia": "1.4.17"
+    "elysia": "1.4.17",
+    "tongwen-dict": "1.0.2"
   },
   "devDependencies": {
     "bun-types": "latest"
