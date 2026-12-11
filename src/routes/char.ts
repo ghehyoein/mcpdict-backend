@@ -41,19 +41,12 @@ export const charRoutes = new Elysia().group("/char", (app) =>
       //     throw new Error("请传入以数字声调结尾的音标进行查询，例如：tsin1");
       //   }
       // }
-      const charByTypeRows = chatService.queryCharsByType(
+      return chatService.queryCharsByType(
         queryStr,
         queryType,
         dialectList,
         (body as any).after,
       );
-      const rows = charByTypeRows.slice(0, 50);
-      const variants = rows.flatMap(row => row[ZiZu].split(" ")).filter(Boolean);
-      return {
-        data: rows,
-        variants: [...new Set(variants)],
-        nextCursor: charByTypeRows.length > rows.length ? rows[rows.length - 1].cursor : null,
-      };
     })
     .get("/variant", ({ query }) => {
       if (!query.q) throw new Error("请传入汉字！");
