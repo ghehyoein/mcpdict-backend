@@ -21,6 +21,11 @@ bun run createdb
 ```bash
 bun install
 ``` 
+#### 同步辞典词表
+安装依赖后运行以下命令（需要 Python 3）。音典 TSV 和方音图鉴公开接口的数据会写入字表旁的 `src/database/wordlists.sqlite`。方音图鉴按语言点核对总数后入库；上游限流时按 Retry-After 等待，中断后再运行可续传。构建生产镜像时需要同时准备两个数据库文件。
+```bash
+bun run sync:words
+```
 #### 启动项目
 ```bash
 bun run dev

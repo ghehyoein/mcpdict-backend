@@ -1,3 +1,5 @@
+import { referenceRoutes } from "./routes/reference";
+import { wordRoutes } from "./routes/words";
 import { Elysia } from "elysia";
 import { swagger } from "@elysiajs/swagger";
 import { dialectRoutes } from "./routes/dialect";
@@ -49,7 +51,7 @@ app.use(responseFormatterPlugin);
 app.use(errorFormatterPlugin);
 
 // 注册路由
-app.use(swagger()).use(dialectRoutes).use(charRoutes);
+app.use(swagger()).use(dialectRoutes).use(charRoutes).use(wordRoutes).use(referenceRoutes);
 
 app.listen(3000);
 

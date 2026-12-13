@@ -30,6 +30,7 @@ WORKDIR /app
 COPY --from=build /app/server server
 # 复制数据库
 COPY --from=build /app/src/database/mcpdict.db mcpdict.db
+COPY --from=build /app/src/database/wordlists.sqlite wordlists.sqlite
 
 ENV NODE_ENV=production
 
