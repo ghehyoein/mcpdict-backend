@@ -4,6 +4,10 @@ import { existsSync } from "node:fs";
 import traditionalToSimplified from "tongwen-dict/dist/t2s-char.json";
 
 const simplified: Record<string, string> = traditionalToSimplified;
+// Filter archives before merging entries from overlapping language points.
+const visibleArchives = process.env.SHOW_ATLAS_WORDS === "true"
+  ? "archives"
+  : "(SELECT * FROM archives WHERE source <> '方音圖鑑')";
 let db: Database;
 function localWords() {
   if (!db) {
@@ -14,7 +18,7 @@ function localWords() {
 }
 
 export const wordRoutes = new Elysia({ prefix: "/words" })
-  .get("/tables", () => localWords().query("SELECT point, source, count, metadata FROM archives ORDER BY point, source").all()
+  .get("/tables", () => localWords().query(`SELECT point, source, count, metadata FROM ${visibleArchives} ORDER BY point, source`).all()
     .map(row => ({ ...row, metadata: JSON.parse(String(row.metadata)) })))
   .post("/search", ({ body }) => {
     const terms = body.text.trim().split(/\s+/).filter(Boolean);
@@ -29,7 +33,7 @@ export const wordRoutes = new Elysia({ prefix: "/words" })
     const limit = 50;
     const rows = localWords().query(`
       SELECT a.point, w.head, w.ipa, w.note, w.spelling, group_concat(DISTINCT a.source) AS sources
-      FROM words w JOIN archives a ON a.id=w.archive
+      FROM words w JOIN ${visibleArchives} a ON a.id=w.archive
       ${clauses.length ? "WHERE " + clauses.join(" AND ") : ""}
       GROUP BY a.point, w.head, w.ipa, w.note, w.spelling
       ORDER BY ${order}, ipa, note, spelling LIMIT ? OFFSET ?
