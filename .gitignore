@@ -50,3 +50,5 @@ pnpm-lock.yaml
 /.temp*/
 wordlists.sqlite
 .word-pages/
+
+__pycache__/

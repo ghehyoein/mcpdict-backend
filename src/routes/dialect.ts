@@ -62,6 +62,7 @@ export const dialectRoutes = new Elysia().group("/dialect", (app) =>
           [CanKaoWenXian]: item[CanKaoWenXian], // [21] 參考文獻
           [BuChongYueDu]: item[BuChongYueDu], // [22] 補充閲讀
           [YinXiShuoMing]: item[YinXiShuoMing], // [23] 音系說明
+          coordinateSystem: item.coordinateSystem, // [24] WGS84 / BD09
         }
         return Object.values(element)
       })

@@ -3,6 +3,9 @@ import subprocess
 import shutil
 import sys
 import time
+from pathlib import Path
+
+from update_data import refresh
 
 class bcolors:
     HEADER = '\033[95m'  # 紫色
@@ -51,7 +54,6 @@ def main():
     make_script = os.path.join(tools_dir, "make.py")
     db_source_path = os.path.join(repo_dir, "app/src/main/assets/databases/mcpdict.db")
     db_target_dir = os.path.join(script_dir, "../src/database/")
-    db_target_path = os.path.join(db_target_dir, "mcpdict.db")
 
     # 新增：定义额外要复制的文件路径
     geojson_source_path = os.path.join(repo_dir, "方言.geojson")
@@ -106,7 +108,7 @@ def main():
     move_start_time = time.time()
     if not os.path.exists(db_target_dir):
         os.makedirs(db_target_dir)
-    shutil.copy2(db_source_path, db_target_path)
+    refresh(Path(db_target_dir), lambda target: shutil.copy2(db_source_path, target))
 
     # 检查并移动 方言.geojson 文件
     if os.path.exists(geojson_source_path):

@@ -12,20 +12,20 @@
 > [https://server.mcpdict.vear.vip/swagger](https://server.mcpdict.vear.vip/swagger)
 ## 快速上手
 ### 开发阶段
-#### 构建数据库 
-请确保本地安装了Docker，然后再运行命令
-```bash
-bun run createdb 
-``` 
-#### 安装依赖 
+#### 安装依赖并同步字表和词表
+需要 Bun 和 Python 3.9+。定时任务可继续调用 `bun run db` 或 `bun run scripts/unzipdb.ts`。
 ```bash
 bun install
-``` 
-#### 同步辞典词表
-安装依赖后运行以下命令（需要 Python 3）。音典 TSV 和方音图鉴公开接口的数据会写入字表旁的 `src/database/wordlists.sqlite`。方音图鉴按语言点核对总数后入库；上游限流时按 Retry-After 等待，中断后再运行可续传。构建生产镜像时需要同时准备两个数据库文件。
-```bash
-bun run sync:words
+bun run db
 ```
+字表来自 osfans/MCPDict 最新正式 APK。坐标和音典词表锁定到同一次 master 提交，分别取自 `tools/tables/output/_詳情.json` 和 `wordtools/tables`。即使 APK 尚未迁移，字表也会使用 WGS-84 坐标。词表优先采用字表同名点的坐标，其余保留词表坐标并标注来源坐标系。接口 `/dialect` 在原有字段之后追加第 25 项 `WGS84` 或 `BD09`。
+
+同步在临时目录里校验两个数据库，成功后替换 `src/database/mcpdict.db` 和 `src/database/wordlists.sqlite`。下载或校验失败会以非零状态退出，保留旧文件。发布时一起打包这两个文件，重建并重启服务以重新加载数据。脚本不创建定时任务或自动部署。
+
+- `bun run createdb` 用 Docker 构建字表后走同一同步流程。旧入口 `python3 scripts/mcpdict_builder.py` 也会同步词表。
+- `bun run sync:words` 只更新音典词表。已撤下的音典表会移除，本地方音图鉴存档会保留。
+- 方音图鉴默认不抓取、不展示。手动同步可用 `bun run sync:words --atlas`，限流后可续传。服务端设置 `SHOW_ATLAS_WORDS=true` 才展示该来源。
+
 #### 启动项目
 ```bash
 bun run dev

@@ -3,7 +3,7 @@
   "version": "1.0.50",
   "scripts": {
     "sync:words": "python3 scripts/sync_words.py",
-    "createdb": "docker build --build-arg TIMESTAMP=$(date +%s) -f ./scripts/mcpdict_builder.dockerfile -t mcpdict-builder . && docker create --name temp mcpdict-builder && docker cp temp:/export/database/mcpdict.db ./src/database/ && docker rm temp",
+    "createdb": "python3 scripts/update_data.py --build",
     "dev": "bun run --watch src/index.ts",
     "build": "docker build --build-arg TIMESTAMP=$(date +%s) -t mcpdict_backend .",
     "stop": "docker stop mcpdict_backend || true && docker rm mcpdict_backend || true",

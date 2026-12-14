@@ -1,20 +1,20 @@
 """Refresh the local word lists used by the iOS WordFeed, one complete archive at a time."""
+import argparse
 import csv
 import hashlib
 import io
 import json
 import sqlite3
-import sys
 import time
+from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "src/database/wordlists.sqlite"
+OUTPUT = ROOT / "src/database/wordlists.sqlite"
 ATLAS = "https://dialects.yzup.top/api/vocabulary/search/"
-CACHE = OUTPUT.parent / ".word-pages"
 MAPPING = str.maketrans(json.loads((ROOT / "node_modules/tongwen-dict/dist/t2s-char.json").read_text()))
 ALIASES = dict(pair.split(":") for pair in
                "禹州話:禹州 固原話:固原 天祝話:天祝 子洲磚廟話:子洲磚廟 合江話:合江 松桃漢話:松桃 達州話:達州 廣昌話:廣昌 廣州白話:廣州 中山庫充上方話:中山庫充 連城羅坊崗頭話:連城崗頭 臨武鎭南土話:臨武鎮南 臨武鎮南土話:臨武鎮南".split())
@@ -34,8 +34,8 @@ def get(url):
             time.sleep(delay)
 
 
-def atlas_rows(name, count):
-    cache = CACHE / hashlib.sha256(name.encode()).hexdigest()
+def atlas_rows(name, count, directory):
+    cache = directory / ".word-pages" / hashlib.sha256(name.encode()).hexdigest()
     cache.mkdir(parents=True, exist_ok=True)
     ids = set()
     page = 1
@@ -74,36 +74,54 @@ def atlas_rows(name, count):
 
 def install(db, source, name, point, fields, rows):
     key = source + "/" + name
-    with db:
-        db.execute("DELETE FROM words WHERE archive=?", (key,))
-        db.executemany("INSERT INTO words VALUES (?,?,?,?,?,?)", (
-            (key, *row, "\n".join(row).translate(MAPPING).lower()) for row in rows
-        ))
-        count = db.execute("SELECT count(*) FROM words WHERE archive=?", (key,)).fetchone()[0]
-        if not count:
-            raise ValueError(f"空词表: {key}")
-        db.execute("INSERT OR REPLACE INTO archives VALUES (?,?,?,?,?)",
-                   (key, source, point, json.dumps(fields, ensure_ascii=False), count))
+    db.execute("DELETE FROM words WHERE archive=?", (key,))
+    db.executemany("INSERT INTO words VALUES (?,?,?,?,?,?)", (
+        (key, *row, "\n".join(row).translate(MAPPING).lower()) for row in rows
+    ))
+    count = db.execute("SELECT count(*) FROM words WHERE archive=?", (key,)).fetchone()[0]
+    if not count:
+        raise ValueError(f"空词表: {key}")
+    db.execute("INSERT OR REPLACE INTO archives VALUES (?,?,?,?,?)",
+               (key, source, point, json.dumps(fields, ensure_ascii=False), count))
     print(key, count, flush=True)
 
 
-def main():
-    CACHE.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(OUTPUT)
-    db.executescript("""
-        CREATE TABLE IF NOT EXISTS archives(id TEXT PRIMARY KEY, source TEXT, point TEXT, metadata TEXT, count INTEGER);
-        CREATE TABLE IF NOT EXISTS words(archive TEXT, head TEXT, ipa TEXT, note TEXT, spelling TEXT, searchable TEXT);
-        CREATE INDEX IF NOT EXISTS word_archive ON words(archive);
-    """)
+def revision_data():
     rev = json.loads(get("https://api.github.com/repos/osfans/MCPDict/commits/master"))["sha"]
+    url = f"https://raw.githubusercontent.com/osfans/MCPDict/{rev}/tools/tables/output/"
+    details = json.loads(get(url + quote("_詳情.json")))
+    if not details:
+        raise ValueError("空字表目录")
+    for item in details.values():
+        if item["經緯度"]:
+            lng, lat = map(float, item["經緯度"].split(","))
+            if not (-180 <= lng <= 180 and -90 <= lat <= 90):
+                raise ValueError(f"坐标错误: {item['簡稱']}")
+    return rev, details
+
+
+def sync_mcp(db, rev, details):
     base = f"https://raw.githubusercontent.com/osfans/MCPDict/{rev}/wordtools/tables/"
     catalog = json.loads(get(base + quote("_詞表檔案.json")))
+    if not catalog:
+        raise ValueError("空词表目录")
+    # Word-only points still use BD-09. Detect a future catalog migration by
+    # comparing its overlapping points with the WGS-84 character directory.
+    shared = [fields["經緯度"] == details[name]["經緯度"] for name, fields in catalog.items()
+              if fields.get("經緯度") and details.get(name, {}).get("經緯度")]
+    word_system = "WGS84" if sum(shared) > len(shared) / 2 else "BD09"
     names = {}
     for name, fields in catalog.items():
         names[name.translate(MAPPING)] = names[fields["語言"].translate(MAPPING)] = name
-        saved = db.execute("SELECT metadata FROM archives WHERE id=?", ("MCPDict/" + name,)).fetchone()
+        key = "MCPDict/" + name
+        saved = db.execute("SELECT metadata FROM archives WHERE id=?", (key,)).fetchone()
         fields["sourceRevision"] = rev
+        coord = details.get(name, {}).get("經緯度")
+        fields["coordinateSystem"] = "WGS84" if coord else word_system
+        if coord:
+            fields["經緯度"] = coord
         if saved and json.loads(saved[0]).get("sourceRevision") == rev:
+            db.execute("UPDATE archives SET metadata=? WHERE id=?", (json.dumps(fields, ensure_ascii=False), key))
             continue
         data = get(base + "data/" + quote(fields["文件名"]))
         reader = csv.reader(io.StringIO(data.decode("utf-8-sig"), newline=""), delimiter="\t")
@@ -111,6 +129,20 @@ def main():
             raise ValueError(name)
         rows = dict.fromkeys(tuple(row) for row in reader if row and row[0])
         install(db, "MCPDict", name, name, fields, rows)
+    for key, point in db.execute("SELECT id, point FROM archives WHERE source='MCPDict'").fetchall():
+        if point not in catalog:
+            db.execute("DELETE FROM words WHERE archive=?", (key,))
+            db.execute("DELETE FROM archives WHERE id=?", (key,))
+    for key, count, actual in db.execute("""
+        SELECT a.id, a.count, count(w.archive) FROM archives a
+        LEFT JOIN words w ON w.archive=a.id WHERE source='MCPDict' GROUP BY a.id
+    """):
+        if not count or actual != count:
+            raise ValueError(f"词条数校验失败: {key}")
+    return names
+
+
+def sync_atlas(db, names, directory):
     points = json.loads(get(ATLAS + "map-points"))["points"]
     for fields in sorted(points, key=lambda p: p["entry_count"]):
         name = fields["location_name"]
@@ -119,9 +151,28 @@ def main():
         saved = db.execute("SELECT count FROM archives WHERE id=?", ("方音圖鑑/" + name,)).fetchone()
         if saved and saved[0] == fields["entry_count"]:
             continue
-        rows = list(atlas_rows(name, fields["entry_count"]))
-        install(db, "方音圖鑑", name, point, fields, rows)
+        rows = list(atlas_rows(name, fields["entry_count"], directory))
+        with db:
+            install(db, "方音圖鑑", name, point, fields, rows)
+
+
+def sync_words(output, rev, details, include_atlas=False):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(output)) as db:
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS archives(id TEXT PRIMARY KEY, source TEXT, point TEXT, metadata TEXT, count INTEGER);
+            CREATE TABLE IF NOT EXISTS words(archive TEXT, head TEXT, ipa TEXT, note TEXT, spelling TEXT, searchable TEXT);
+            CREATE INDEX IF NOT EXISTS word_archive ON words(archive);
+        """)
+        with db:
+            names = sync_mcp(db, rev, details)
+        if include_atlas:
+            sync_atlas(db, names, output.parent)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("output", type=Path, nargs="?", default=OUTPUT)
+    parser.add_argument("--atlas", action="store_true", help="额外同步方音图鉴")
+    args = parser.parse_args()
+    sync_words(args.output, *revision_data(), include_atlas=args.atlas)
